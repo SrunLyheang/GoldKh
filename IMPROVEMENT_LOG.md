@@ -30,7 +30,7 @@ quality. **Stop when** 3 loops are done or nothing medium-or-higher remains.
 |---|-----|----------|-------|---------|--------|--------|
 | 1 | Medium | Security | `app/api/transactions/route.ts:17`, `app/api/transactions/[id]/route.ts:19,38` | `POST /api/transactions` and `PATCH`/`DELETE /api/transactions/[id]` skip `assertSameOrigin`, unlike every other mutating route. SameSite=Lax blocks most CSRF, but not same-site (sibling subdomain) origins; the guard is the documented defence. | S | done (Loop 1) |
 | 2 | Medium | Bug | `components/dashboard/transaction-dialog.tsx:222-238` | `res.json()` sits inside the network try/catch: a non-JSON error page (e.g. a Vercel 504 on a Neon cold start) is reported as "No connection", and a 2xx with an unreadable body is rolled back and reported as failed even though the row was saved — inviting a duplicate re-entry. | S | done (Loop 2) |
-| 3 | Medium | Tests | `lib/api/sameOrigin.ts` | The CSRF guard has no unit test of its own. | S | open |
+| 3 | Medium | Tests | `lib/api/sameOrigin.ts` | The CSRF guard has no unit test of its own. | S | done (Loop 3) |
 | 4 | Medium | Performance | `lib/db/schema.ts` / migrations | No index on `transactions.user_id` (every page load filters on it) or `price_snapshots.captured_at` (every load does `ORDER BY captured_at DESC LIMIT 1`). Both are sequential scans that grow with the tables. Schema change. | S | needs approval |
 | 5 | Medium | Crash / UX | `app/dashboard/` | No `error.tsx`: a DB outage during `listTransactionsForUser` (or `getPrice` with an empty cache) shows Next's unstyled default error page. DESIGN.md says "never an error screen", so adding one is a design decision. | M | needs approval |
 | 6 | Medium | Security / cost | `app/api/price/refresh/route.ts` | Per-device rate limit is bypassable by dropping the cookie (proxy mints a new id), and the global lease is per-instance memory. Concurrent requests from fresh cookies at the cooldown boundary can each hit goldapi.io (100/month quota). Proper fix needs a DB-arbitrated lease (schema change). | M | needs approval |
@@ -78,3 +78,24 @@ quality. **Stop when** 3 loops are done or nothing medium-or-higher remains.
   duplicate the error message was meant to prevent.
 - Verified by: both new tests failed before the fix and pass after; lint
   clean, `tsc` clean, 466/466 tests.
+
+## Loop 3 - broad (tests) - 2026-12-03
+
+- Problem: `lib/api/sameOrigin.ts` — the CSRF guard every mutating route
+  depends on (and now all of them after Loop 1) — had no unit test; it was
+  only exercised indirectly by one cross-origin case per route. Severity:
+  Medium (untested security path).
+- Decisions: assumed: proceed as planned (autopilot).
+- Fix: `lib/api/sameOrigin.test.ts`, 7 cases: same origin passes, missing
+  `Origin` passes (documented server-to-server allowance), and rejection of
+  a cross-site origin (with the exact 403 body), a sibling subdomain, an
+  http→https scheme mismatch, a different port, and the opaque `"null"`
+  origin.
+- Why it matters / pattern to learn: test a security check against the
+  *near misses* — same host on another scheme, a subdomain, the literal
+  `"null"` — not just an obviously evil domain. Those are exactly the cases
+  a "simpler" rewrite (`endsWith(hostname)`, `if (!origin)`) would let
+  through.
+- Verified by: 7/7 pass; a hand-made weaker guard (hostname-suffix match)
+  fails 3 of them, then the original was restored. Lint clean, `tsc` clean,
+  473/473 tests.
