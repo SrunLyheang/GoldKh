@@ -130,6 +130,45 @@ describe("POST /api/transactions", () => {
     expect(createTransactionMock).not.toHaveBeenCalled();
   });
 
+  it("rejects a cross-origin request with 403 and does not call the DB", async () => {
+    deviceIdMock.mockResolvedValue("dev_123");
+
+    const res = await POST(
+      new Request("http://localhost/api/transactions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://evil.example",
+        },
+        body: JSON.stringify(validPayload),
+      })
+    );
+    const body = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(body.error.code).toBe("CROSS_ORIGIN");
+    expect(createTransactionMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a same-origin request", async () => {
+    deviceIdMock.mockResolvedValue("dev_123");
+    createTransactionMock.mockResolvedValue({ id: "tx_new" });
+
+    const res = await POST(
+      new Request("http://localhost/api/transactions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "http://localhost",
+        },
+        body: JSON.stringify(validPayload),
+      })
+    );
+
+    expect(res.status).toBe(201);
+    expect(createTransactionMock).toHaveBeenCalled();
+  });
+
   it("creates a transaction scoped to the session userId, ignoring any userId in the body", async () => {
     deviceIdMock.mockResolvedValue("dev_123");
     createTransactionMock.mockResolvedValue({ id: "tx_new" });

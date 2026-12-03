@@ -15,6 +15,9 @@ export const GET = withAuth(async (_request, { userId }) => {
 });
 
 export const POST = withAuthAndRateLimit(async (request, { userId }) => {
+  const crossOrigin = assertSameOrigin(request);
+  if (crossOrigin) return crossOrigin;
+
   const body = await parseJsonBody(
     request,
     transactionInputSchema,

@@ -107,6 +107,27 @@ describe("PATCH /api/transactions/[id]", () => {
     expect(updateOwnedTransactionMock).not.toHaveBeenCalled();
   });
 
+  it("rejects a cross-origin request with 403 and does not call the DB", async () => {
+    deviceIdMock.mockResolvedValue("dev_123");
+
+    const res = await PATCH(
+      new Request("http://localhost/api/transactions/tx_1", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://evil.example",
+        },
+        body: JSON.stringify(validPayload),
+      }),
+      ctx("tx_1")
+    );
+    const body = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(body.error.code).toBe("CROSS_ORIGIN");
+    expect(updateOwnedTransactionMock).not.toHaveBeenCalled();
+  });
+
   it("scopes the update to the session userId, never a client value", async () => {
     deviceIdMock.mockResolvedValue("dev_123");
     updateOwnedTransactionMock.mockResolvedValue({
@@ -178,6 +199,23 @@ describe("DELETE /api/transactions/[id]", () => {
     const res = await DELETE(new Request("http://localhost"), ctx("tx_1"));
 
     expect(res.status).toBe(401);
+    expect(deleteOwnedTransactionMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a cross-origin request with 403 and does not call the DB", async () => {
+    deviceIdMock.mockResolvedValue("dev_123");
+
+    const res = await DELETE(
+      new Request("http://localhost/api/transactions/tx_1", {
+        method: "DELETE",
+        headers: { origin: "https://evil.example" },
+      }),
+      ctx("tx_1")
+    );
+    const body = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(body.error.code).toBe("CROSS_ORIGIN");
     expect(deleteOwnedTransactionMock).not.toHaveBeenCalled();
   });
 

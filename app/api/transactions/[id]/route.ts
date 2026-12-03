@@ -1,5 +1,6 @@
 import { apiError, apiOk } from "@/lib/api/response";
 import { parseJsonBody } from "@/lib/api/parseJsonBody";
+import { assertSameOrigin } from "@/lib/api/sameOrigin";
 import { withAuthAndRateLimit } from "@/lib/api/withAuthAndRateLimit";
 import {
   deleteOwnedTransaction,
@@ -17,6 +18,9 @@ function ownershipError(reason: "forbidden" | "not_found") {
 
 export const PATCH = withAuthAndRateLimit<RouteContext>(
   async (request, { userId, params }) => {
+    const crossOrigin = assertSameOrigin(request);
+    if (crossOrigin) return crossOrigin;
+
     const body = await parseJsonBody(
       request,
       transactionInputSchema,
@@ -37,7 +41,10 @@ export const PATCH = withAuthAndRateLimit<RouteContext>(
 );
 
 export const DELETE = withAuthAndRateLimit<RouteContext>(
-  async (_request, { userId, params }) => {
+  async (request, { userId, params }) => {
+    const crossOrigin = assertSameOrigin(request);
+    if (crossOrigin) return crossOrigin;
+
     const { id } = await params;
     const result = await deleteOwnedTransaction(userId, id);
     if (!result.ok) {
