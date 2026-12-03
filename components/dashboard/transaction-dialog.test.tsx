@@ -307,6 +307,56 @@ describe("TransactionDialog", () => {
     });
   });
 
+  it("toasts the server-error message, not 'no connection', when an error response isn't JSON", async () => {
+    // e.g. a platform 504 page while the database cold-starts: the request
+    // reached the server, so "check your internet" would mislead.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("An error occurred with your deployment", { status: 504 })
+      )
+    );
+    const onOptimisticAdd = vi.fn();
+    const onAddSettled = vi.fn();
+    const user = userEvent.setup();
+    const { onOpenChange } = renderDialog({ onOptimisticAdd, onAddSettled });
+
+    await fillValidBuy(user);
+    await user.click(screen.getByRole("button", { name: /save transaction/i }));
+
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(td.serverError);
+    });
+    expect(toastError).not.toHaveBeenCalledWith(td.network);
+    const tempId = onOptimisticAdd.mock.calls[0][0].id;
+    expect(onAddSettled).toHaveBeenCalledWith(tempId, { ok: false });
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it("treats a 2xx with an unreadable body as saved, not as a failure to retry", async () => {
+    // The row is already in the database; rolling it back and saying
+    // "no connection" would invite the user to enter it a second time.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("", { status: 201 }))
+    );
+    const onOptimisticAdd = vi.fn();
+    const onAddSettled = vi.fn();
+    const user = userEvent.setup();
+    const { onOpenChange } = renderDialog({ onOptimisticAdd, onAddSettled });
+
+    await fillValidBuy(user);
+    await user.click(screen.getByRole("button", { name: /save transaction/i }));
+
+    await waitFor(() => {
+      expect(toastSuccess).toHaveBeenCalledWith(td.buyAdded("10", "Chi"));
+    });
+    expect(toastError).not.toHaveBeenCalled();
+    const tempId = onOptimisticAdd.mock.calls[0][0].id;
+    expect(onAddSettled).toHaveBeenCalledWith(tempId, { ok: true });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it("toasts a success message naming the amount on a completed buy", async () => {
     vi.stubGlobal(
       "fetch",

@@ -30,7 +30,7 @@ quality. **Stop when** 3 loops are done or nothing medium-or-higher remains.
 |---|-----|----------|-------|---------|--------|--------|
 | 1 | Medium | Security | `app/api/transactions/route.ts:17`, `app/api/transactions/[id]/route.ts:19,38` | `POST /api/transactions` and `PATCH`/`DELETE /api/transactions/[id]` skip `assertSameOrigin`, unlike every other mutating route. SameSite=Lax blocks most CSRF, but not same-site (sibling subdomain) origins; the guard is the documented defence. | S | done (Loop 1) |
 | 2 | Medium | Bug | `components/dashboard/transaction-dialog.tsx:222-238` | `res.json()` sits inside the network try/catch: a non-JSON error page (e.g. a Vercel 504 on a Neon cold start) is reported as "No connection", and a 2xx with an unreadable body is rolled back and reported as failed even though the row was saved — inviting a duplicate re-entry. | S | done (Loop 2) |
-| 3 | Medium | Tests | `lib/api/sameOrigin.ts` | The CSRF guard has no unit test of its own. | S | done (Loop 3) |
+| 3 | Medium | Tests | `lib/api/sameOrigin.ts` | The CSRF guard has no unit test of its own. | S | open |
 | 4 | Medium | Performance | `lib/db/schema.ts` / migrations | No index on `transactions.user_id` (every page load filters on it) or `price_snapshots.captured_at` (every load does `ORDER BY captured_at DESC LIMIT 1`). Both are sequential scans that grow with the tables. Schema change. | S | needs approval |
 | 5 | Medium | Crash / UX | `app/dashboard/` | No `error.tsx`: a DB outage during `listTransactionsForUser` (or `getPrice` with an empty cache) shows Next's unstyled default error page. DESIGN.md says "never an error screen", so adding one is a design decision. | M | needs approval |
 | 6 | Medium | Security / cost | `app/api/price/refresh/route.ts` | Per-device rate limit is bypassable by dropping the cookie (proxy mints a new id), and the global lease is per-instance memory. Concurrent requests from fresh cookies at the cooldown boundary can each hit goldapi.io (100/month quota). Proper fix needs a DB-arbitrated lease (schema change). | M | needs approval |
@@ -56,3 +56,25 @@ quality. **Stop when** 3 loops are done or nothing medium-or-higher remains.
   apply it to every state-changing route.
 - Verified by: the 3 new rejection tests fail with the route changes stashed
   and pass with them; lint clean, `tsc` clean, 464/464 tests (baseline 460).
+
+## Loop 2 - broad (bug) - 2026-12-03
+
+- Problem: `components/dashboard/transaction-dialog.tsx:222-238` parsed the
+  response body inside the same try/catch as `fetch`. A non-JSON error
+  response (a platform 504 page during a Neon cold start) was reported as
+  "No connection", and a 2xx whose body couldn't be read rolled back the
+  optimistic row and reported failure although the row was saved — inviting
+  a duplicate entry. Severity: Medium.
+- Decisions: assumed: proceed as planned (autopilot); assumed: treat any
+  2xx as saved (the success path never uses the body).
+- Fix: only `fetch` sits in the network try/catch; the body is read after
+  with `.catch(() => null)`, matching the other mutation sites
+  (`dashboard-content.tsx`, `csv-dialog.tsx`). `"error" in body` became
+  `body?.error`, which also stops a `TypeError` on a null body. Two tests.
+- Why it matters / pattern to learn: "the request failed" and "the response
+  was odd" are different facts — catch them separately. A network error
+  means the server never saw the request, so retrying is safe; a 2xx means
+  the write happened, so telling the user it failed causes the very
+  duplicate the error message was meant to prevent.
+- Verified by: both new tests failed before the fix and pass after; lint
+  clean, `tsc` clean, 466/466 tests.

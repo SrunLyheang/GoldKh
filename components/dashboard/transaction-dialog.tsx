@@ -217,8 +217,6 @@ export function TransactionDialog({
     }
 
     let res: Response;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let body: any;
     try {
       res = await fetch(
         isEdit ? `/api/transactions/${transaction.id}` : "/api/transactions",
@@ -228,7 +226,6 @@ export function TransactionDialog({
           body: JSON.stringify(payload),
         }
       );
-      body = await res.json();
     } catch {
       setSubmitting(false);
       if (isOptimistic) {
@@ -238,9 +235,16 @@ export function TransactionDialog({
       return;
     }
 
+    // Read the body outside the network try/catch: the request did reach
+    // the server, so an unreadable body (a platform 504 page, say) is a
+    // server error, not "no connection". On a 2xx the row is already
+    // saved — the body isn't needed, so don't roll it back over it.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const body: any = await res.json().catch(() => null);
+
     setSubmitting(false);
 
-    if (!res.ok || "error" in body) {
+    if (!res.ok || body?.error) {
       const code: string | undefined = body?.error?.code;
       const message =
         code === "RATE_LIMITED"
