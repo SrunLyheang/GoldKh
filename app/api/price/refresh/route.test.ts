@@ -8,7 +8,13 @@ const {
   isMarketOpenMock,
   isRateLimitedMock,
   captureExceptionMock,
+  userHasTransactionsMock,
+  getLatestFetchAttemptMock,
+  recordFetchAttemptMock,
 } = vi.hoisted(() => ({
+  userHasTransactionsMock: vi.fn(),
+  getLatestFetchAttemptMock: vi.fn(),
+  recordFetchAttemptMock: vi.fn(),
   deviceIdMock: vi.fn(),
   getLatestSnapshotMock: vi.fn(),
   insertSnapshotMock: vi.fn(),
@@ -36,7 +42,17 @@ vi.mock("@/lib/db/queries/priceSnapshots", () => ({
 }));
 
 vi.mock("@/lib/price/providers/goldapi", () => ({
+  GOLDAPI_SOURCE: "goldapi.io",
   fetchGoldapiPrice: fetchGoldapiPriceMock,
+}));
+
+vi.mock("@/lib/db/queries/transactions", () => ({
+  userHasTransactions: userHasTransactionsMock,
+}));
+
+vi.mock("@/lib/db/queries/priceFetchAttempts", () => ({
+  getLatestFetchAttempt: getLatestFetchAttemptMock,
+  recordFetchAttempt: recordFetchAttemptMock,
 }));
 
 vi.mock("@/lib/price/marketHours", () => ({
@@ -62,6 +78,48 @@ describe("POST /api/price/refresh", () => {
     isMarketOpenMock.mockReturnValue(true);
     isRateLimitedMock.mockResolvedValue(false);
     deviceIdMock.mockResolvedValue("dev_123");
+    userHasTransactionsMock.mockResolvedValue(true);
+    getLatestFetchAttemptMock.mockResolvedValue(undefined);
+    recordFetchAttemptMock.mockResolvedValue(undefined);
+  });
+
+  it("returns 403 NO_TRANSACTIONS for a device that has logged no transactions", async () => {
+    userHasTransactionsMock.mockResolvedValue(false);
+
+    const res = await post();
+    const body = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(body.error.code).toBe("NO_TRANSACTIONS");
+    expect(userHasTransactionsMock).toHaveBeenCalledWith("dev_123");
+    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 429 without calling the provider while backing off from a failed request", async () => {
+    getLatestSnapshotMock.mockResolvedValue(undefined);
+    getLatestFetchAttemptMock.mockResolvedValue({
+      ok: false,
+      attemptedAt: new Date(Date.now() - 10 * 60 * 1000),
+    });
+
+    const res = await post();
+    const body = await res.json();
+
+    expect(res.status).toBe(429);
+    expect(body.error.code).toBe("COOLDOWN");
+    expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+  });
+
+  it("holds the cooldown for an hour after the newest snapshot", async () => {
+    getLatestSnapshotMock.mockResolvedValue({
+      capturedAt: new Date(Date.now() - 59 * 60 * 1000),
+    });
+
+    const res = await post();
+
+    expect(res.status).toBe(429);
+    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
   });
 
   it("returns 409 MARKET_CLOSED without calling the provider when the market is closed", async () => {
@@ -191,6 +249,11 @@ describe("POST /api/price/refresh", () => {
     );
     expect(body.data.id).toBe("snap_1");
     expect(typeof body.data.cooldownEndsAt).toBe("number");
+    expect(recordFetchAttemptMock).toHaveBeenCalledWith({
+      kind: "manual",
+      source: "goldapi.io",
+      ok: true,
+    });
   });
 
   it("returns 502 and reports to Sentry when the provider throws", async () => {
@@ -205,5 +268,11 @@ describe("POST /api/price/refresh", () => {
     expect(body.error.code).toBe("PROVIDER_ERROR");
     expect(insertSnapshotMock).not.toHaveBeenCalled();
     expect(captureExceptionMock).toHaveBeenCalledWith(err);
+    expect(recordFetchAttemptMock).toHaveBeenCalledWith({
+      kind: "manual",
+      source: "goldapi.io",
+      ok: false,
+      error: "network error",
+    });
   });
 });

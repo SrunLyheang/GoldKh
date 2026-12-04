@@ -30,6 +30,16 @@ describe("HeroPriceCard", () => {
     expect(screen.getByText(/\$282\.12\/chi/)).toBeInTheDocument();
   });
 
+  it("shows the refresh button for a device with transactions", () => {
+    renderCard({ canRefresh: true });
+    expect(screen.getByRole("button", { name: /refresh/i })).toBeInTheDocument();
+  });
+
+  it("hides the refresh button for a device with no transactions", () => {
+    renderCard({ canRefresh: false });
+    expect(screen.queryByRole("button", { name: /refresh/i })).not.toBeInTheDocument();
+  });
+
   it('labels a fresh price "Live"', () => {
     renderCard({ isStale: false });
     // The "[ ]" framing is pseudo-element content driven by theme tokens,

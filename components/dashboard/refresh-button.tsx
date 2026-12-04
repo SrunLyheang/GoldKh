@@ -17,7 +17,7 @@ function minutesFromMs(ms: number): number {
 
 // Manual price refresh. requestPriceRefresh() owns the wire contract and
 // classifies the result; this component maps each outcome to a toast + local
-// state. The route's shared 5-minute cooldown deadline greys the button out
+// state. The route's shared one-hour cooldown deadline greys the button out
 // locally, but it stays clickable so a click surfaces the "please wait" toast.
 export function RefreshButton({
   cooldownEndsAt: initialCooldownEndsAt,

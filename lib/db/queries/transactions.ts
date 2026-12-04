@@ -29,6 +29,18 @@ export async function listTransactionsForUser(userId: string) {
     .orderBy(desc(transactions.transactionDate));
 }
 
+// Whether this device has logged at least one transaction — the gate on
+// manual price refresh (only people actually tracking gold spend the
+// shared goldapi.io quota).
+export async function userHasTransactions(userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(eq(transactions.userId, userId))
+    .limit(1);
+  return row !== undefined;
+}
+
 export async function createTransactionForUser(
   userId: string,
   input: NewTransactionInput

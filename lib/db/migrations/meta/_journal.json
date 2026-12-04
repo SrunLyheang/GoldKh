@@ -22,6 +22,13 @@
       "when": 1787759955143,
       "tag": "0002_spooky_luckman",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796363529408,
+      "tag": "0003_price_fetch_attempts",
+      "breakpoints": true
     }
   ]
 }

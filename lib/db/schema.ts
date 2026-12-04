@@ -22,10 +22,33 @@ export const priceSnapshots = pgTable("price_snapshots", {
   }).notNull(),
   source: text("source").notNull(),
   // True only for a row inserted by the user-triggered manual refresh
-  // route, never by getPrice()'s own staleness-driven insert — see
+  // route, never by getPrice()'s own daily-update insert — see
   // MANUAL_REFRESH_COOLDOWN_MS in lib/constants/staleness.ts.
   isManual: boolean("is_manual").notNull().default(false),
   capturedAt: timestamp("captured_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
+export const priceFetchKindEnum = pgEnum("price_fetch_kind", [
+  "daily",
+  "manual",
+]);
+
+// One row per request made to a price provider — successful or not. This
+// is the usage log for goldapi.io's 100/month quota: price_snapshots only
+// records successes, so failed calls (which still count against the quota)
+// would otherwise be invisible. Also backs the failure backoff — see
+// PROVIDER_FAILURE_BACKOFF_MS in lib/constants/staleness.ts.
+export const priceFetchAttempts = pgTable("price_fetch_attempts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: priceFetchKindEnum("kind").notNull(),
+  source: text("source").notNull(),
+  ok: boolean("ok").notNull(),
+  // The provider's error message on failure (status code, validation
+  // failure). Never contains the API key.
+  error: text("error"),
+  attemptedAt: timestamp("attempted_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
 });

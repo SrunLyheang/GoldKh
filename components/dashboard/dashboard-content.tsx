@@ -158,6 +158,9 @@ export function DashboardContent({
           capturedAt={capturedAt}
           isStale={isStale}
           refreshCooldownEndsAt={refreshCooldownEndsAt}
+          // Server-confirmed rows, not optimistic ones: the refresh route
+          // checks the database, so the button appears once the add lands.
+          canRefresh={transactions.length > 0}
           marketOpen={marketOpen}
           displayUnit={displayUnit}
           onDisplayUnitChange={setDisplayUnit}

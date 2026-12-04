@@ -287,7 +287,8 @@ plus a retry control turn a broken screen into an honest one.*
 
 The dashboard shows the last known snapshot with an "as of" timestamp rather
 than an error, even when every upstream provider is down. Snapshots are
-append-only, written on dashboard load — there is no scheduled job. A stale
+append-only, written once a day on the first load after 11:00 Phnom Penh, or
+on a manual refresh — there is no scheduled job. A stale
 price is a **normal** state (users check in between in-person shop visits), not
 a failure. Design it as the confident default, **not** a warning.
 
@@ -295,8 +296,8 @@ a failure. Design it as the confident default, **not** a warning.
 
 | State | Threshold | Dot | Label | Tone |
 |-------|-----------|-----|-------|------|
-| **Live** | snapshot < 30 min old | `--state-gain` (green), `1.5×1.5` | `[ LIVE ] as of {clock time}` | confident, unremarkable |
-| **Stale** | snapshot ≥ 30 min old | `--muted-foreground` (grey), same size | `[ STALE ] as of {clock time}` | **muted, not alarm.** Grey dot, `.tt-label`, mono. No red, no icon, no banner. |
+| **Live** | snapshot from after the last daily 11:00 Phnom Penh update | `--state-gain` (green), `1.5×1.5` | `[ LIVE ] as of {clock time}` | confident, unremarkable |
+| **Stale** | snapshot from before the last daily 11:00 Phnom Penh update | `--muted-foreground` (grey), same size | `[ STALE ] as of {clock time}` | **muted, not alarm.** Grey dot, `.tt-label`, mono. No red, no icon, no banner. |
 | **Market closed** | provider reports closed | — | extra `.tt-label` line: `market closed` | muted |
 
 Never use `--destructive` for staleness. Red means financial loss, not old
@@ -306,7 +307,8 @@ second staleness style.
 
 ### Manual refresh
 
-- `RefreshButton` reads `refreshCooldownEndsAt`. A refresh within 5 minutes of
+- `RefreshButton` renders only for devices that have logged a transaction.
+- `RefreshButton` reads `refreshCooldownEndsAt`. A refresh within 1 hour of
   the last is on **cooldown** — the button shows the remaining time and is
   disabled; it is not hidden.
 - Disabled affordance: reduced opacity + `cursor: not-allowed`. Same as every
@@ -399,6 +401,7 @@ preserve:
 | 2026-09-03 | Stale price = muted grey, never red | Users check in between in-person shop visits; a 30-min-old price is normal, not an error. Red is reserved for financial loss. Research: "showing staleness matters more than showing freshness." |
 | 2026-09-03 | Type scale uses semantic names (`text-label`, `text-figure`…), added as new tokens | Additive — does not override Tailwind's default `text-*` steps, so the landing tree is unaffected. Matches the role-based `.tt-*` philosophy. |
 | 2026-09-04 | `chart-2` retuned per theme off `chart-1`'s hue (was `--muted-foreground`) | On the Insights two-line chart the cost-basis line was near-indistinguishable from the market-value line in `midnight` / `emerald` / `ledger`. `chart-2` is used only there; the dashed reference line takes `--muted-foreground` directly. |
+| 2026-12-04 | Price updates once a day; stale = before the last 11:00 Phnom Penh update | goldapi.io quota (100/month) was exhausted by 30-min page-load refreshes. Same grey stale styling, new threshold. Refresh button hidden for devices with no transactions; cooldown 1 hour. |
 | 2026-11-13 | Clerk removed; no sign-up anywhere | Owner: "I want it to be easier to just log your gold." Identity is an anonymous device cookie with a recovery code in Settings. Never reintroduce a sign-in gate in front of logging. |
 | 2026-11-13 | Landing redesigned as "the shop counter" (Unslop Design 1.7, full redesign, nothing kept) | Owner's words: the job is "track your gold in real time"; the hero should "just show gold"; Khmer: yes. Picked take B (price board) for its simplicity — "might be too simple", so the gold lives on a velvet tray beneath it. The board shows the real cached spot price, never an illustrative one. |
 | 2026-11-13 | Landing: desktop keeps the built-out version; phones stay simple | Owner: "For mobile the [original simple B] looked better… keep it simple. But more animations for mobile. For desktop that is good." Phones: board, button, three pieces of gold, no explainer section. Motion: gold settles into the tray, digits roll in from blank (never a wrong digit), light sweeps once, scroll-linked light on phones, tap a piece to lift it and see its value. |
