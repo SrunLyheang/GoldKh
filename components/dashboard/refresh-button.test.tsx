@@ -64,7 +64,7 @@ describe("RefreshButton", () => {
     await waitFor(() => {
       expect(button).toHaveAttribute("aria-disabled", "true");
     });
-    // ~4 minutes should remain — not a fresh 5-minute window starting now.
+    // ~4 minutes should remain — not a fresh cooldown window starting now.
     await user.click(button);
     await waitFor(() => {
       expect(toastError).toHaveBeenCalledWith("Please wait 4 minutes");

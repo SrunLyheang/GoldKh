@@ -39,19 +39,17 @@ interface RawSnapshotRow {
 
 // Atomic conditional insert (not an advisory lock). WHERE NOT EXISTS makes
 // this a no-op (returns undefined) if a concurrent request already wrote a
-// fresh row. `staleMs` is collapsed to a cutoff timestamp so there's no SQL
-// interval literal to keep synced with the JS constant.
-export async function insertSnapshotIfStale(
+// row at or after `since` — the daily update boundary getPrice() is filling.
+export async function insertSnapshotIfNoneSince(
   price: NewPriceSnapshot,
-  staleMs: number
+  since: Date
 ): Promise<PriceSnapshot | undefined> {
-  const cutoff = new Date(Date.now() - staleMs);
   const result = await db.execute(sql`
     INSERT INTO price_snapshots (price_per_troy_oz, source)
     SELECT ${price.pricePerTroyOz}, ${price.source}
     WHERE NOT EXISTS (
       SELECT 1 FROM price_snapshots
-      WHERE captured_at > ${cutoff}
+      WHERE captured_at >= ${since}
     )
     RETURNING id, price_per_troy_oz AS "pricePerTroyOz", source, captured_at AS "capturedAt"
   `);
@@ -64,7 +62,7 @@ export async function insertSnapshotIfStale(
 
 // Unconditional insert, only for the manual-refresh route (it runs its own
 // cooldown check first, so no guard is needed). Kept separate from
-// insertSnapshotIfStale so that atomic statement stays intact.
+// insertSnapshotIfNoneSince so that atomic statement stays intact.
 export async function insertSnapshot(
   price: NewPriceSnapshot,
   opts?: { manual?: boolean }
@@ -80,8 +78,8 @@ export async function insertSnapshot(
   return row;
 }
 
-// price_snapshots is append-only, gaining a row only on a lazy refresh (no
-// cron, no backfill), so points cluster around traffic. Oldest-first for charting.
+// price_snapshots is append-only, gaining a row only on the daily update or
+// a manual refresh (no cron, no backfill), so points cluster around traffic. Oldest-first for charting.
 export async function listRecentPriceSnapshots(limit = 200) {
   const rows = await db
     .select()

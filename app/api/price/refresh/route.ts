@@ -2,20 +2,30 @@ import * as Sentry from "@sentry/nextjs";
 import { apiError, apiOk } from "@/lib/api/response";
 import { assertSameOrigin } from "@/lib/api/sameOrigin";
 import { withAuthAndRateLimit } from "@/lib/api/withAuthAndRateLimit";
+import { PROVIDER_FAILURE_BACKOFF_MS } from "@/lib/constants/staleness";
+import {
+  getLatestFetchAttempt,
+  recordFetchAttempt,
+} from "@/lib/db/queries/priceFetchAttempts";
 import {
   getLatestSnapshot,
   insertSnapshot,
 } from "@/lib/db/queries/priceSnapshots";
+import { userHasTransactions } from "@/lib/db/queries/transactions";
 import { priceFreshness } from "@/lib/price/freshness";
+import { isInFailureBackoff, logFetchAttempt } from "@/lib/price/fetchLog";
 import { isMarketOpen } from "@/lib/price/marketHours";
-import { fetchGoldapiPrice } from "@/lib/price/providers/goldapi";
+import {
+  GOLDAPI_SOURCE,
+  fetchGoldapiPrice,
+} from "@/lib/price/providers/goldapi";
 
 let globalRefreshLeaseOwner: string | null = null;
 
 function getCooldownResponse(cooldownEndsAt: number): Response {
   const res = apiError(
     "COOLDOWN",
-    "Price was just refreshed — try again in a few minutes",
+    "Price was refreshed recently — try again later",
     429,
   );
   const retryAfter = Math.max(
@@ -41,8 +51,10 @@ function releaseGlobalRefreshLease(): void {
 // Deliberately bypasses getPrice()'s staleness cache — this route exists for
 // a user who wants a current price now.
 //
-// Two layers protect goldapi.io's 100/month quota:
-//   - the global manual-refresh cooldown below (one shared price feed);
+// Layers protecting goldapi.io's 100/month quota:
+//   - only devices with at least one logged transaction may refresh;
+//   - the global one-hour manual-refresh cooldown below (one shared feed);
+//   - the failure backoff: no request for an hour after one failed;
 //   - `withAuthAndRateLimit`'s per-user window, which caps how many
 //     requests a single user can fire while the cooldown check and the
 //     insert are still racing. Without it, N concurrent requests from one
@@ -51,6 +63,16 @@ function releaseGlobalRefreshLease(): void {
 export const POST = withAuthAndRateLimit(async (request, { userId }) => {
   const crossOrigin = assertSameOrigin(request);
   if (crossOrigin) return crossOrigin;
+
+  // The dashboard hides the button for these devices; this is the
+  // server-side half, so a direct POST can't spend the quota either.
+  if (!(await userHasTransactions(userId))) {
+    return apiError(
+      "NO_TRANSACTIONS",
+      "Log a transaction first to refresh the price",
+      403,
+    );
+  }
 
   // The spot market is closed on weekends — goldapi.io would only echo
   // Friday's close, so don't spend a request on it. The dashboard already
@@ -71,12 +93,34 @@ export const POST = withAuthAndRateLimit(async (request, { userId }) => {
     return getCooldownResponse(cooldownEndsAt);
   }
 
+  // The last provider request failed (quota gone, provider down) — don't
+  // spend another one yet. Retry-After is approximate: the full window.
+  if (await isInFailureBackoff(getLatestFetchAttempt, new Date())) {
+    return getCooldownResponse(Date.now() + PROVIDER_FAILURE_BACKOFF_MS);
+  }
+
   if (!tryAcquireGlobalRefreshLease(userId)) {
     return getCooldownResponse(Date.now() + 60_000);
   }
 
   try {
-    const price = await fetchGoldapiPrice();
+    let price;
+    try {
+      price = await fetchGoldapiPrice();
+    } catch (error) {
+      await logFetchAttempt(recordFetchAttempt, {
+        kind: "manual",
+        source: GOLDAPI_SOURCE,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+    await logFetchAttempt(recordFetchAttempt, {
+      kind: "manual",
+      source: GOLDAPI_SOURCE,
+      ok: true,
+    });
     const inserted = await insertSnapshot(price, { manual: true });
     return apiOk({
       ...inserted,

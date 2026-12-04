@@ -50,10 +50,14 @@ keeping their own tally.
   local buy/sell prices won't match exactly.
 - Transactions are entered after the fact, in chi or damlung, priced in USD or
   KHR, with a date and optional notes.
-- The spot price is cached and shared across all users. Providers (goldapi.io,
-  Binance PAXG) are called only on a cache miss. A snapshot older than 30 minutes
-  is stale; a manual refresh within 5 minutes of the last is on cooldown.
-  Snapshots are append-only, written on dashboard load — no scheduled job.
+- The spot price is cached and shared across all users, and updates at most
+  once a day automatically: the first page load after 11:00 Phnom Penh time
+  (Monday–Saturday; Saturday's picks up Friday's close) fetches from goldapi.io,
+  whose free tier is 100 requests/month. A price from before the last 11:00 is
+  stale. Devices that have logged a transaction can also refresh manually, at
+  most once an hour across all users. After a failed provider request nothing
+  is retried for an hour. Snapshots are append-only — no scheduled job — and
+  every provider request is logged in `price_fetch_attempts`.
 - App surfaces: dashboard (price, position stats, realized gains,
   transaction history, price chart), full-screen price chart, insights
   (plain-language readouts, portfolio value over time, per-buy quality, what-if

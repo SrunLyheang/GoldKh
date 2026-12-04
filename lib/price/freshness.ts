@@ -1,8 +1,6 @@
-import {
-  MANUAL_REFRESH_COOLDOWN_MS,
-  PRICE_STALENESS_MS,
-} from "@/lib/constants/staleness";
+import { MANUAL_REFRESH_COOLDOWN_MS } from "@/lib/constants/staleness";
 import type { PriceSnapshot } from "./getPrice";
+import { isDailyUpdateDue } from "./schedule";
 
 // The derived view of a price snapshot's age — see CONTEXT.md, "price
 // freshness". Every call site that used to re-run `Date.now() - capturedAt`
@@ -11,10 +9,10 @@ import type { PriceSnapshot } from "./getPrice";
 // 429 decision and Retry-After header, and getPrice() for whether the cache
 // can be served without a provider call.
 export interface PriceFreshness {
-  // Newest price is old enough that the dashboard shows a stale treatment
-  // and getPrice() should try the provider list again. At exactly
-  // PRICE_STALENESS_MS this is true — refetching at the boundary is the safe
-  // direction.
+  // Newest price predates the last daily update boundary (11:00 Phnom Penh,
+  // see ./schedule.ts): the dashboard shows a stale treatment and getPrice()
+  // should try the provider list again. At exactly the boundary this is
+  // true — refetching at the boundary is the safe direction.
   isStale: boolean;
   // A manual refresh right now would be a redundant provider call, because
   // the newest snapshot (however it was captured) is younger than the
@@ -41,7 +39,7 @@ export function priceFreshness(
   const cooldownActive = age < MANUAL_REFRESH_COOLDOWN_MS;
 
   return {
-    isStale: age >= PRICE_STALENESS_MS,
+    isStale: isDailyUpdateDue(snapshot.capturedAt, new Date(now)),
     cooldownActive,
     cooldownEndsAt: cooldownActive
       ? capturedAtMs + MANUAL_REFRESH_COOLDOWN_MS

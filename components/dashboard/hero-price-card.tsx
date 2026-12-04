@@ -21,6 +21,9 @@ interface HeroPriceCardProps {
   capturedAt: Date;
   isStale: boolean;
   refreshCooldownEndsAt: number | null;
+  // Only devices that have logged a transaction may spend the shared
+  // goldapi.io quota on a manual refresh (the route enforces it too).
+  canRefresh?: boolean;
   marketOpen?: boolean;
   displayUnit?: GoldUnit;
   onDisplayUnitChange?: (unit: GoldUnit) => void;
@@ -33,6 +36,7 @@ export function HeroPriceCard({
   capturedAt,
   isStale,
   refreshCooldownEndsAt,
+  canRefresh = true,
   marketOpen = true,
   displayUnit = "damlung",
   onDisplayUnitChange,
@@ -118,10 +122,12 @@ export function HeroPriceCard({
               {t.hero.marketClosed}
             </MonoValue>
           )}
-          <RefreshButton
-            cooldownEndsAt={refreshCooldownEndsAt}
-            marketClosed={marketClosed}
-          />
+          {canRefresh && (
+            <RefreshButton
+              cooldownEndsAt={refreshCooldownEndsAt}
+              marketClosed={marketClosed}
+            />
+          )}
         </div>
       </div>
       <p className="relative z-10 mt-5 border-t border-(--glass-border-to) pt-4 text-label text-muted-foreground">

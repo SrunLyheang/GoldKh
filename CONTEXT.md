@@ -67,24 +67,38 @@ unsorted list (add/subtract commute); `averageCostPerTroyOz` does not.
 
 The derived view of a snapshot's age (`lib/price/freshness.ts`):
 
-- **isStale** — older than `PRICE_STALENESS_MS` (30 min). The dashboard
-  shows a stale treatment; `getPrice()` tries the provider list again. True
-  at exactly the boundary — refetching then is the safe direction.
+goldapi.io's free tier is 100 requests/month; everything here is sized to it.
+
+- **Daily update** (`lib/price/schedule.ts`) — the price is due once a day,
+  from 11:00 Phnom Penh (04:00 UTC), Monday–Saturday. Not a timer: the first
+  page load after the boundary calls the provider; every other load reads the
+  cache. Saturday's update picks up Friday's close (the market shuts Saturday
+  04:00–05:00 Phnom Penh); Sunday's boundary is skipped. ~26 requests/month.
+- **isStale** — the snapshot predates the last daily boundary. The dashboard
+  shows a stale treatment; `getPrice()` tries the provider list again.
+  A snapshot captured exactly at the boundary is today's.
 - **cooldownActive** — newest snapshot is younger than
-  `MANUAL_REFRESH_COOLDOWN_MS` (5 min); a manual refresh now would be a
+  `MANUAL_REFRESH_COOLDOWN_MS` (1 hour); a manual refresh now would be a
   redundant provider call.
 - **cooldownEndsAt** — epoch ms when the cooldown lifts; non-null exactly
   when `cooldownActive`. The dashboard passes it to the refresh button; the
   route turns it into a `Retry-After` header.
+- **Manual refresh eligibility** — only a device with at least one logged
+  transaction may `POST /api/price/refresh` (403 `NO_TRANSACTIONS` otherwise);
+  the dashboard hides the button for everyone else.
+- **Failure backoff** — every provider request, success or failure, is a row
+  in `price_fetch_attempts` (the quota usage log). If the newest one failed
+  less than `PROVIDER_FAILURE_BACKOFF_MS` (1 hour) ago, neither the daily
+  update nor a manual refresh calls the provider; the cache is served.
 
 ## Market hours
 
 Spot gold (XAU/USD) trades Sunday 22:00 UTC through Friday 21:00 UTC.
 `isMarketOpen()` uses fixed UTC boundaries and deliberately does not track
 US daylight-saving — worst case it reads one hour conservative in northern
-winter. When closed, `getPrice()` serves any cached snapshot as-is however
-stale (no provider request is spent on a weekend) and the UI switches to a
-"market closed" treatment.
+winter. The daily schedule already avoids weekend requests (beyond Saturday's
+one close catch-up); `isMarketOpen()` gates the manual refresh and switches the
+UI to a "market closed" treatment.
 
 ## Manual refresh outcome
 
