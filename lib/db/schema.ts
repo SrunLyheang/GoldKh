@@ -36,9 +36,11 @@ export const priceFetchKindEnum = pgEnum("price_fetch_kind", [
 ]);
 
 // One row per request made to a price provider — successful or not. This
-// is the usage log for goldapi.io's 100/month quota: price_snapshots only
-// records successes, so failed calls (which still count against the quota)
-// would otherwise be invisible. Also backs the failure backoff — see
+// is the usage log: `source` shows which provider answered, and the
+// goldapi.io rows are what counts against its 100/month fallback quota.
+// price_snapshots only records successes, so failed calls (which still
+// count against a quota) would otherwise be invisible. Also backs the
+// failure backoff — see
 // PROVIDER_FAILURE_BACKOFF_MS in lib/constants/staleness.ts.
 export const priceFetchAttempts = pgTable("price_fetch_attempts", {
   id: uuid("id").primaryKey().defaultRandom(),

@@ -21,8 +21,8 @@ interface HeroPriceCardProps {
   capturedAt: Date;
   isStale: boolean;
   refreshCooldownEndsAt: number | null;
-  // Only devices that have logged a transaction may spend the shared
-  // goldapi.io quota on a manual refresh (the route enforces it too).
+  // Only devices that have logged a transaction may trigger a manual
+  // refresh (the route enforces it too).
   canRefresh?: boolean;
   marketOpen?: boolean;
   displayUnit?: GoldUnit;

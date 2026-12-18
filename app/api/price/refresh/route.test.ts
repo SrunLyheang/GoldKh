@@ -4,6 +4,7 @@ const {
   deviceIdMock,
   getLatestSnapshotMock,
   insertSnapshotMock,
+  fetchGoldApiComPriceMock,
   fetchGoldapiPriceMock,
   isMarketOpenMock,
   isRateLimitedMock,
@@ -18,6 +19,7 @@ const {
   deviceIdMock: vi.fn(),
   getLatestSnapshotMock: vi.fn(),
   insertSnapshotMock: vi.fn(),
+  fetchGoldApiComPriceMock: vi.fn(),
   fetchGoldapiPriceMock: vi.fn(),
   isMarketOpenMock: vi.fn(),
   isRateLimitedMock: vi.fn(),
@@ -39,6 +41,13 @@ vi.mock("@/lib/api/rateLimit", () => ({
 vi.mock("@/lib/db/queries/priceSnapshots", () => ({
   getLatestSnapshot: getLatestSnapshotMock,
   insertSnapshot: insertSnapshotMock,
+}));
+
+// Both provider modules are mocked; the provider list and fallback walk in
+// @/lib/price/providers run for real, so these tests cover the order too.
+vi.mock("@/lib/price/providers/goldApiCom", () => ({
+  GOLD_API_COM_SOURCE: "gold-api.com",
+  fetchGoldApiComPrice: fetchGoldApiComPriceMock,
 }));
 
 vi.mock("@/lib/price/providers/goldapi", () => ({
@@ -72,6 +81,11 @@ function post(init?: RequestInit) {
   );
 }
 
+function expectNoProviderCall() {
+  expect(fetchGoldApiComPriceMock).not.toHaveBeenCalled();
+  expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+}
+
 describe("POST /api/price/refresh", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -92,7 +106,7 @@ describe("POST /api/price/refresh", () => {
     expect(res.status).toBe(403);
     expect(body.error.code).toBe("NO_TRANSACTIONS");
     expect(userHasTransactionsMock).toHaveBeenCalledWith("dev_123");
-    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+    expectNoProviderCall();
   });
 
   it("returns 429 without calling the provider while backing off from a failed request", async () => {
@@ -108,7 +122,7 @@ describe("POST /api/price/refresh", () => {
     expect(res.status).toBe(429);
     expect(body.error.code).toBe("COOLDOWN");
     expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
-    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+    expectNoProviderCall();
   });
 
   it("holds the cooldown for an hour after the newest snapshot", async () => {
@@ -119,7 +133,7 @@ describe("POST /api/price/refresh", () => {
     const res = await post();
 
     expect(res.status).toBe(429);
-    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+    expectNoProviderCall();
   });
 
   it("returns 409 MARKET_CLOSED without calling the provider when the market is closed", async () => {
@@ -130,7 +144,7 @@ describe("POST /api/price/refresh", () => {
 
     expect(res.status).toBe(409);
     expect(body.error.code).toBe("MARKET_CLOSED");
-    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+    expectNoProviderCall();
   });
 
   it("returns 401 when there is no session", async () => {
@@ -139,7 +153,7 @@ describe("POST /api/price/refresh", () => {
     const res = await post();
 
     expect(res.status).toBe(401);
-    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+    expectNoProviderCall();
   });
 
   it("returns 429 RATE_LIMITED when the per-user window is exceeded", async () => {
@@ -150,7 +164,7 @@ describe("POST /api/price/refresh", () => {
 
     expect(res.status).toBe(429);
     expect(body.error.code).toBe("RATE_LIMITED");
-    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+    expectNoProviderCall();
   });
 
   it("rejects a cross-origin request with 403 before touching the provider", async () => {
@@ -159,19 +173,19 @@ describe("POST /api/price/refresh", () => {
 
     expect(res.status).toBe(403);
     expect(body.error.code).toBe("CROSS_ORIGIN");
-    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+    expectNoProviderCall();
   });
 
   it("allows a same-origin request", async () => {
     getLatestSnapshotMock.mockResolvedValue(undefined);
-    fetchGoldapiPriceMock.mockResolvedValue({
+    fetchGoldApiComPriceMock.mockResolvedValue({
       pricePerTroyOz: "2500.0000",
-      source: "goldapi.io",
+      source: "gold-api.com",
     });
     insertSnapshotMock.mockResolvedValue({
       id: "snap_1",
       pricePerTroyOz: "2500.0000",
-      source: "goldapi.io",
+      source: "gold-api.com",
       capturedAt: new Date(),
     });
 
@@ -189,18 +203,18 @@ describe("POST /api/price/refresh", () => {
     expect(res.status).toBe(429);
     expect(body.error.code).toBe("COOLDOWN");
     expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
-    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
+    expectNoProviderCall();
   });
 
   it("serializes overlapping refreshes across different users so only one provider request proceeds", async () => {
     getLatestSnapshotMock.mockResolvedValue(undefined);
-    fetchGoldapiPriceMock.mockImplementation(
+    fetchGoldApiComPriceMock.mockImplementation(
       async () =>
         await new Promise((resolve) =>
           setTimeout(() => {
             resolve({
               pricePerTroyOz: "2500.0000",
-              source: "goldapi.io",
+              source: "gold-api.com",
             });
           }, 25),
         ),
@@ -208,7 +222,7 @@ describe("POST /api/price/refresh", () => {
     insertSnapshotMock.mockResolvedValue({
       id: "snap_1",
       pricePerTroyOz: "2500.0000",
-      source: "goldapi.io",
+      source: "gold-api.com",
       capturedAt: new Date(),
     });
 
@@ -220,7 +234,7 @@ describe("POST /api/price/refresh", () => {
       post({ headers: { origin: "http://localhost" } }),
     ]);
 
-    expect(fetchGoldapiPriceMock).toHaveBeenCalledTimes(1);
+    expect(fetchGoldApiComPriceMock).toHaveBeenCalledTimes(1);
     expect(insertSnapshotMock).toHaveBeenCalledTimes(1);
     expect([first.status, second.status]).toContain(200);
     expect([first.status, second.status]).toContain(429);
@@ -228,14 +242,14 @@ describe("POST /api/price/refresh", () => {
 
   it("fetches, inserts a manual snapshot, and returns it with cooldownEndsAt when the cooldown has passed", async () => {
     getLatestSnapshotMock.mockResolvedValue(undefined);
-    fetchGoldapiPriceMock.mockResolvedValue({
+    fetchGoldApiComPriceMock.mockResolvedValue({
       pricePerTroyOz: "2500.0000",
-      source: "goldapi.io",
+      source: "gold-api.com",
     });
     insertSnapshotMock.mockResolvedValue({
       id: "snap_1",
       pricePerTroyOz: "2500.0000",
-      source: "goldapi.io",
+      source: "gold-api.com",
       capturedAt: new Date(),
     });
 
@@ -244,22 +258,61 @@ describe("POST /api/price/refresh", () => {
 
     expect(res.status).toBe(200);
     expect(insertSnapshotMock).toHaveBeenCalledWith(
-      { pricePerTroyOz: "2500.0000", source: "goldapi.io" },
+      { pricePerTroyOz: "2500.0000", source: "gold-api.com" },
       { manual: true },
     );
     expect(body.data.id).toBe("snap_1");
     expect(typeof body.data.cooldownEndsAt).toBe("number");
     expect(recordFetchAttemptMock).toHaveBeenCalledWith({
       kind: "manual",
-      source: "goldapi.io",
+      source: "gold-api.com",
       ok: true,
     });
+    // The paid fallback is never touched when the free provider answers.
+    expect(fetchGoldapiPriceMock).not.toHaveBeenCalled();
   });
 
-  it("returns 502 and reports to Sentry when the provider throws", async () => {
+  it("falls back to goldapi.io when gold-api.com fails, logging both requests", async () => {
     getLatestSnapshotMock.mockResolvedValue(undefined);
-    const err = new Error("network error");
-    fetchGoldapiPriceMock.mockRejectedValue(err);
+    fetchGoldApiComPriceMock.mockRejectedValue(
+      new Error("gold-api.com responded with status 503"),
+    );
+    fetchGoldapiPriceMock.mockResolvedValue({
+      pricePerTroyOz: "2501.0000",
+      source: "goldapi.io",
+    });
+    insertSnapshotMock.mockResolvedValue({
+      id: "snap_2",
+      pricePerTroyOz: "2501.0000",
+      source: "goldapi.io",
+      capturedAt: new Date(),
+    });
+
+    const res = await post();
+
+    expect(res.status).toBe(200);
+    expect(insertSnapshotMock).toHaveBeenCalledWith(
+      { pricePerTroyOz: "2501.0000", source: "goldapi.io" },
+      { manual: true },
+    );
+    expect(recordFetchAttemptMock.mock.calls.map(([a]) => a)).toEqual([
+      {
+        kind: "manual",
+        source: "gold-api.com",
+        ok: false,
+        error: "gold-api.com responded with status 503",
+      },
+      { kind: "manual", source: "goldapi.io", ok: true },
+    ]);
+    expect(captureExceptionMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 502 and reports to Sentry when every provider throws", async () => {
+    getLatestSnapshotMock.mockResolvedValue(undefined);
+    fetchGoldApiComPriceMock.mockRejectedValue(new Error("network error"));
+    fetchGoldapiPriceMock.mockRejectedValue(
+      new Error("GOLDAPI_IO_API_KEY is not set"),
+    );
 
     const res = await post();
     const body = await res.json();
@@ -267,12 +320,21 @@ describe("POST /api/price/refresh", () => {
     expect(res.status).toBe(502);
     expect(body.error.code).toBe("PROVIDER_ERROR");
     expect(insertSnapshotMock).not.toHaveBeenCalled();
-    expect(captureExceptionMock).toHaveBeenCalledWith(err);
+    expect(captureExceptionMock).toHaveBeenCalledTimes(1);
+    const reported = captureExceptionMock.mock.calls[0][0] as Error;
+    expect(reported.message).toContain("network error");
+    expect(reported.message).toContain("GOLDAPI_IO_API_KEY is not set");
+    expect(recordFetchAttemptMock).toHaveBeenCalledWith({
+      kind: "manual",
+      source: "gold-api.com",
+      ok: false,
+      error: "network error",
+    });
     expect(recordFetchAttemptMock).toHaveBeenCalledWith({
       kind: "manual",
       source: "goldapi.io",
       ok: false,
-      error: "network error",
+      error: "GOLDAPI_IO_API_KEY is not set",
     });
   });
 });

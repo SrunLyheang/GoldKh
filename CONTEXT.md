@@ -67,7 +67,10 @@ unsorted list (add/subtract commute); `averageCostPerTroyOz` does not.
 
 The derived view of a snapshot's age (`lib/price/freshness.ts`):
 
-goldapi.io's free tier is 100 requests/month; everything here is sized to it.
+The price comes from gold-api.com (free, keyless, up to 6 requests/second),
+with goldapi.io (100 requests/month) as the fallback when it fails — see
+`lib/price/providers/index.ts`. The schedule and cooldowns below were sized to
+goldapi.io's quota when it was the only provider, and are unchanged for now.
 
 - **Daily update** (`lib/price/schedule.ts`) — the price is due once a day,
   from 11:00 Phnom Penh (04:00 UTC), Monday–Saturday. Not a timer: the first

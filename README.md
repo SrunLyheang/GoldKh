@@ -40,7 +40,9 @@
 
 ## 🚀 Quick Start
 
-**Prerequisites:** Node.js 24.x, Neon database, goldapi.io key
+**Prerequisites:** Node.js 24.x, Neon database. A goldapi.io key is optional:
+the price comes from gold-api.com, which needs no key, and goldapi.io is only
+the fallback when gold-api.com is down.
 
 ```bash
 npm install

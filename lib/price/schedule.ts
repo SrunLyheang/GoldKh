@@ -7,8 +7,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // The price is due for an automatic update once a day, at 11:00 Phnom Penh
 // time (04:00 UTC, Cambodia has no daylight saving). It is not a timer: the
 // first page load after that moment does the fetch, and every other load
-// that day reads the cache. goldapi.io's free tier is 100 requests/month,
-// so this is the budget's anchor (~26/month).
+// that day reads the cache (~26 provider requests/month). This was sized to
+// goldapi.io's 100/month quota; gold-api.com is now primary, so it no
+// longer binds — see lib/price/providers/index.ts.
 //
 // Which boundaries count:
 //   - Monday–Friday 11:00: the market is trading, so a new price is due.

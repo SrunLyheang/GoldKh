@@ -11,21 +11,16 @@ import {
   type PriceSnapshot,
 } from "@/lib/db/queries/priceSnapshots";
 import { isInFailureBackoff, logFetchAttempt } from "./fetchLog";
-import { GOLDAPI_SOURCE, fetchGoldapiPrice, type NormalizedPrice } from "./providers/goldapi";
+import {
+  PRICE_PROVIDERS,
+  type NormalizedPrice,
+  type PriceProvider,
+} from "./providers";
 import { isDailyUpdateDue, lastDailyBoundary } from "./schedule";
 
 // Re-exported so freshness.ts and callers that only speak the price layer
 // don't need to reach into lib/db/queries for the row shape.
-export type { PriceSnapshot };
-
-export interface PriceProvider {
-  source: string;
-  fetch: () => Promise<NormalizedPrice>;
-}
-
-const PROVIDERS: PriceProvider[] = [
-  { source: GOLDAPI_SOURCE, fetch: fetchGoldapiPrice },
-];
+export type { PriceSnapshot, PriceProvider };
 
 export interface GetPriceDeps {
   getLatestSnapshot: () => Promise<PriceSnapshot | undefined>;
@@ -49,7 +44,7 @@ const defaultDeps: GetPriceDeps = {
   insertSnapshotIfNoneSince,
   getLatestFetchAttempt,
   recordFetchAttempt,
-  providers: PROVIDERS,
+  providers: PRICE_PROVIDERS,
   now: () => new Date(),
 };
 

@@ -52,9 +52,9 @@ keeping their own tally.
   KHR, with a date and optional notes.
 - The spot price is cached and shared across all users, and updates at most
   once a day automatically: the first page load after 11:00 Phnom Penh time
-  (Monday–Saturday; Saturday's picks up Friday's close) fetches from goldapi.io,
-  whose free tier is 100 requests/month. A price from before the last 11:00 is
-  stale. Devices that have logged a transaction can also refresh manually, at
+  (Monday–Saturday; Saturday's picks up Friday's close) fetches from
+  gold-api.com (free, keyless), falling back to goldapi.io (100 requests/month)
+  only if gold-api.com fails. A price from before the last 11:00 is stale. Devices that have logged a transaction can also refresh manually, at
   most once an hour across all users. After a failed provider request nothing
   is retried for an hour. Snapshots are append-only — no scheduled job — and
   every provider request is logged in `price_fetch_attempts`.

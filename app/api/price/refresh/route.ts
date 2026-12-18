@@ -13,12 +13,12 @@ import {
 } from "@/lib/db/queries/priceSnapshots";
 import { userHasTransactions } from "@/lib/db/queries/transactions";
 import { priceFreshness } from "@/lib/price/freshness";
-import { isInFailureBackoff, logFetchAttempt } from "@/lib/price/fetchLog";
+import { isInFailureBackoff } from "@/lib/price/fetchLog";
 import { isMarketOpen } from "@/lib/price/marketHours";
 import {
-  GOLDAPI_SOURCE,
-  fetchGoldapiPrice,
-} from "@/lib/price/providers/goldapi";
+  PRICE_PROVIDERS,
+  fetchFromProviders,
+} from "@/lib/price/providers";
 
 let globalRefreshLeaseOwner: string | null = null;
 
@@ -51,7 +51,11 @@ function releaseGlobalRefreshLease(): void {
 // Deliberately bypasses getPrice()'s staleness cache — this route exists for
 // a user who wants a current price now.
 //
-// Layers protecting goldapi.io's 100/month quota:
+// Goes through the same provider list as the daily update (gold-api.com,
+// then goldapi.io), so a manual refresh only spends goldapi.io's
+// 100/month quota when gold-api.com is down.
+//
+// Layers keeping refreshes from hammering the providers:
 //   - only devices with at least one logged transaction may refresh;
 //   - the global one-hour manual-refresh cooldown below (one shared feed);
 //   - the failure backoff: no request for an hour after one failed;
@@ -74,7 +78,7 @@ export const POST = withAuthAndRateLimit(async (request, { userId }) => {
     );
   }
 
-  // The spot market is closed on weekends — goldapi.io would only echo
+  // The spot market is closed on weekends — a provider would only echo
   // Friday's close, so don't spend a request on it. The dashboard already
   // disables the button in this state; this guards a tab left open across
   // the weekend boundary.
@@ -104,32 +108,20 @@ export const POST = withAuthAndRateLimit(async (request, { userId }) => {
   }
 
   try {
-    let price;
-    try {
-      price = await fetchGoldapiPrice();
-    } catch (error) {
-      await logFetchAttempt(recordFetchAttempt, {
-        kind: "manual",
-        source: GOLDAPI_SOURCE,
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      throw error;
-    }
-    await logFetchAttempt(recordFetchAttempt, {
-      kind: "manual",
-      source: GOLDAPI_SOURCE,
-      ok: true,
-    });
+    const price = await fetchFromProviders(
+      PRICE_PROVIDERS,
+      "manual",
+      recordFetchAttempt,
+    );
     const inserted = await insertSnapshot(price, { manual: true });
     return apiOk({
       ...inserted,
       cooldownEndsAt: priceFreshness(inserted).cooldownEndsAt,
     });
   } catch (error) {
-    // The provider failing is the one path here that is worth an alert —
-    // it means the quota is exhausted or goldapi.io is down. Swallowing it
-    // silently (as before) hid both.
+    // Every provider failing is the one path here that is worth an alert —
+    // it means both are down (or goldapi.io's quota is gone while
+    // gold-api.com is down). Swallowing it silently (as before) hid that.
     Sentry.captureException(error);
     return apiError(
       "PROVIDER_ERROR",

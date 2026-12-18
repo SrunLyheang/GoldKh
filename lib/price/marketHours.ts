@@ -1,6 +1,6 @@
-// Whether the global spot-gold market (XAU/USD, the feed goldapi.io quotes)
-// is trading right now. The dashboard consults this before spending a
-// goldapi.io request on a weekend when the price cannot have moved, and to
+// Whether the global spot-gold market (XAU/USD, the feed the price
+// providers quote) is trading right now. The dashboard consults this before
+// making a provider request on a weekend when the price cannot have moved, and to
 // switch the UI into a "market closed" state — see CONTEXT.md "market hours".
 //
 // Spot gold trades from Sunday 22:00 UTC through Friday 21:00 UTC. We use
