@@ -47,6 +47,7 @@ the fallback when gold-api.com is down.
 ```bash
 npm install
 cp .env.example .env.local        # Add your keys
-npx drizzle-kit migrate           # Set up database
+# Set up database. drizzle-kit doesn't read .env.local (only Next.js does), so pass DATABASE_URL in:
+DATABASE_URL="$(grep '^DATABASE_URL=' .env.local | cut -d= -f2- | tr -d '"')" npx drizzle-kit migrate
 npm run dev
 ```
