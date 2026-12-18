@@ -4,7 +4,7 @@ import type {
   PriceFetchKind,
 } from "@/lib/db/queries/priceFetchAttempts";
 
-// Shared by getPrice() (daily update) and POST /api/price/refresh (manual):
+// Shared by getPrice() (automatic update) and POST /api/price/refresh (manual):
 // both log every provider request and both honour the failure backoff.
 
 export interface FetchAttemptInput {

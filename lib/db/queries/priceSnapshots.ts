@@ -3,7 +3,7 @@ import { db } from "@/lib/db/client";
 import { priceSnapshots } from "@/lib/db/schema";
 
 // One `price_snapshots` row, trimmed to the four columns the price layer and
-// dashboard read (the raw row also has `isManual`, used only by
+// dashboard read (the raw row also has `isManual`, returned only by
 // listRecentPriceSnapshots).
 export interface PriceSnapshot {
   id: string;
@@ -39,7 +39,8 @@ interface RawSnapshotRow {
 
 // Atomic conditional insert (not an advisory lock). WHERE NOT EXISTS makes
 // this a no-op (returns undefined) if a concurrent request already wrote a
-// row at or after `since` — the daily update boundary getPrice() is filling.
+// row at or after `since` — the freshness boundary getPrice() is filling
+// (see freshSince in lib/price/schedule.ts).
 export async function insertSnapshotIfNoneSince(
   price: NewPriceSnapshot,
   since: Date
@@ -78,15 +79,39 @@ export async function insertSnapshot(
   return row;
 }
 
-// price_snapshots is append-only, gaining a row only on the daily update or
-// a manual refresh (no cron, no backfill), so points cluster around traffic. Oldest-first for charting.
-export async function listRecentPriceSnapshots(limit = 200) {
-  const rows = await db
-    .select()
-    .from(priceSnapshots)
-    .orderBy(desc(priceSnapshots.capturedAt))
-    .limit(limit);
-  return rows.sort((a, b) => a.capturedAt.getTime() - b.capturedAt.getTime());
+interface RawHistoryRow extends RawSnapshotRow {
+  isManual: boolean;
+}
+
+// Price history for the charts, insights and per-transaction spot price,
+// oldest-first. price_snapshots gains a row about every 30 minutes while
+// people use the app, so the history is thinned in SQL: the newest row per
+// hour for the last 7 days (enough detail for the 1W chart), then the
+// newest row per Phnom Penh calendar day before that. `limit` caps the
+// number of points (newest kept), not raw rows.
+export async function listRecentPriceSnapshots(limit = 600) {
+  const result = await db.execute(sql`
+    SELECT id, price_per_troy_oz AS "pricePerTroyOz", source,
+           is_manual AS "isManual", captured_at AS "capturedAt"
+    FROM (
+      SELECT DISTINCT ON (bucket) *
+      FROM (
+        SELECT *,
+          CASE WHEN captured_at >= now() - interval '7 days'
+            THEN date_trunc('hour', captured_at)
+            ELSE date_trunc('day', captured_at, 'Asia/Phnom_Penh')
+          END AS bucket
+        FROM price_snapshots
+      ) bucketed
+      ORDER BY bucket, captured_at DESC
+    ) thinned
+    ORDER BY captured_at DESC
+    LIMIT ${limit}
+  `);
+  const rows = result.rows as unknown as RawHistoryRow[];
+  return rows
+    .map((row) => ({ ...row, capturedAt: new Date(row.capturedAt) }))
+    .sort((a, b) => a.capturedAt.getTime() - b.capturedAt.getTime());
 }
 
 // Newest snapshot captured at or before `at` — the landing page's "since

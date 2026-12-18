@@ -10,22 +10,22 @@ import {
   type NewPriceSnapshot,
   type PriceSnapshot,
 } from "@/lib/db/queries/priceSnapshots";
+import {
+  releasePriceFetchLock,
+  tryAcquirePriceFetchLock,
+} from "@/lib/db/queries/priceFetchLock";
+import { PRICE_FETCH_LOCK_MS } from "@/lib/constants/staleness";
 import { isInFailureBackoff, logFetchAttempt } from "./fetchLog";
-import { GOLDAPI_SOURCE, fetchGoldapiPrice, type NormalizedPrice } from "./providers/goldapi";
-import { isDailyUpdateDue, lastDailyBoundary } from "./schedule";
+import {
+  PRICE_PROVIDERS,
+  type NormalizedPrice,
+  type PriceProvider,
+} from "./providers";
+import { freshSince, isUpdateDue } from "./schedule";
 
 // Re-exported so freshness.ts and callers that only speak the price layer
 // don't need to reach into lib/db/queries for the row shape.
-export type { PriceSnapshot };
-
-export interface PriceProvider {
-  source: string;
-  fetch: () => Promise<NormalizedPrice>;
-}
-
-const PROVIDERS: PriceProvider[] = [
-  { source: GOLDAPI_SOURCE, fetch: fetchGoldapiPrice },
-];
+export type { PriceSnapshot, PriceProvider };
 
 export interface GetPriceDeps {
   getLatestSnapshot: () => Promise<PriceSnapshot | undefined>;
@@ -40,6 +40,8 @@ export interface GetPriceDeps {
     ok: boolean;
     error?: string;
   }) => Promise<void>;
+  tryAcquireLock: (holder: string, ttlMs: number) => Promise<boolean>;
+  releaseLock: (holder: string) => Promise<void>;
   providers: PriceProvider[];
   now: () => Date;
 }
@@ -49,15 +51,38 @@ const defaultDeps: GetPriceDeps = {
   insertSnapshotIfNoneSince,
   getLatestFetchAttempt,
   recordFetchAttempt,
-  providers: PROVIDERS,
+  tryAcquireLock: tryAcquirePriceFetchLock,
+  releaseLock: releasePriceFetchLock,
+  providers: PRICE_PROVIDERS,
   now: () => new Date(),
 };
 
-// The cached price, refreshed at most once a day — see ./schedule.ts and
-// CONTEXT.md "price freshness". Page loads never call a provider except for
-// the first load after the daily 11:00 Phnom Penh boundary. Falls back to
-// the last cached price on total provider failure (CONTEXT.md invariant 8 —
-// "always a price"), and only throws when there is no cache at all.
+// Whether this request should fetch: "acquired" (it holds the lock),
+// "busy" (another request is already fetching), or "unavailable" (the lock
+// itself couldn't be read, e.g. the table doesn't exist yet). The lock only
+// saves duplicate provider calls; it must never be why the price stops
+// updating, so "unavailable" is treated like "acquired" without a release.
+async function takeFetchLock(
+  deps: GetPriceDeps,
+  holder: string
+): Promise<"acquired" | "busy" | "unavailable"> {
+  try {
+    return (await deps.tryAcquireLock(holder, PRICE_FETCH_LOCK_MS))
+      ? "acquired"
+      : "busy";
+  } catch {
+    return "unavailable";
+  }
+}
+
+// The cached price, refreshed when it goes stale — see ./schedule.ts and
+// CONTEXT.md "price freshness". Every page load reads price_snapshots, the
+// one cache shared by all users and servers. Only a load that finds the
+// price stale (over 30 minutes old while the market is open) calls a
+// provider, and only one such load at a time: the others serve the cached
+// price. Falls back to the last cached price on total provider failure
+// (CONTEXT.md invariant 8 — "always a price"), and only throws when there
+// is no cache at all.
 export async function getPrice(
   deps: GetPriceDeps = defaultDeps
 ): Promise<PriceSnapshot> {
@@ -75,21 +100,54 @@ export async function getPrice(
     latest = undefined;
   }
 
-  if (latest && !isDailyUpdateDue(latest.capturedAt, now)) {
+  if (latest && !isUpdateDue(latest.capturedAt, now)) {
     return latest;
   }
 
-  // The daily update is due, but the last provider request failed recently
-  // (quota gone, provider down): serve the cache rather than spend another
+  // An update is due, but the last provider request failed recently
+  // (provider down, fallback quota gone): serve the cache rather than spend another
   // request on what will most likely fail again. With no cache at all we
   // still try — a first-ever price beats an empty dashboard.
   if (latest && (await isInFailureBackoff(deps.getLatestFetchAttempt, now))) {
     return latest;
   }
 
-  const since = lastDailyBoundary(now);
+  // Another request is already fetching: serve the cache now rather than
+  // make a duplicate provider call. With no cache at all, fetch anyway.
+  const holder = crypto.randomUUID();
+  const lock = await takeFetchLock(deps, holder);
+  if (lock === "busy" && latest) {
+    return latest;
+  }
+
+  try {
+    // The lock may have come free because another request just finished
+    // fetching. Re-read so this one doesn't fetch the same price again.
+    if (lock === "acquired") {
+      const current = await deps.getLatestSnapshot().catch(() => latest);
+      if (current && !isUpdateDue(current.capturedAt, now)) {
+        return current;
+      }
+    }
+    return await fetchAndStore(deps, latest, now);
+  } finally {
+    if (lock === "acquired") {
+      // Best-effort: if this fails the lock simply expires.
+      await deps.releaseLock(holder).catch(() => undefined);
+    }
+  }
+}
+
+async function fetchAndStore(
+  deps: GetPriceDeps,
+  latest: PriceSnapshot | undefined,
+  now: Date
+): Promise<PriceSnapshot> {
+  const since = freshSince(now);
   for (const provider of deps.providers) {
     let price: NormalizedPrice;
+    // "daily" is the log's name for an automatic (stale-price) request,
+    // kept from when there was one a day; "manual" is the refresh button.
     try {
       price = await provider.fetch();
     } catch (error) {
@@ -112,7 +170,7 @@ export async function getPrice(
       if (inserted) {
         return inserted;
       }
-      // A concurrent request already wrote today's row.
+      // A concurrent request already wrote a fresh row.
       const refreshed = await deps.getLatestSnapshot();
       if (refreshed) {
         return refreshed;

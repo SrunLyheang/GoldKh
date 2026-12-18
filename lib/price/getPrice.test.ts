@@ -5,11 +5,15 @@ import {
   type PriceProvider,
   type PriceSnapshot,
 } from "./getPrice";
-import { PROVIDER_FAILURE_BACKOFF_MS } from "@/lib/constants/staleness";
+import {
+  PRICE_FETCH_LOCK_MS,
+  PROVIDER_FAILURE_BACKOFF_MS,
+  STALE_AFTER_MS,
+} from "@/lib/constants/staleness";
 
-// Tuesday 2026-12-08 16:00 Phnom Penh — today's 11:00 boundary has passed.
+// Tuesday 2026-12-08 16:00 Phnom Penh — the market is open.
 const NOW = new Date("2026-12-08T09:00:00Z");
-const TODAY_AFTER_BOUNDARY = new Date("2026-12-08T05:00:00Z");
+const FRESH = new Date(NOW.getTime() - 10 * 60 * 1000);
 const YESTERDAY = new Date("2026-12-07T09:00:00Z");
 
 function snapshot(overrides: Partial<PriceSnapshot> = {}): PriceSnapshot {
@@ -17,7 +21,7 @@ function snapshot(overrides: Partial<PriceSnapshot> = {}): PriceSnapshot {
     id: "snap-1",
     pricePerTroyOz: "2000",
     source: "goldapi.io",
-    capturedAt: TODAY_AFTER_BOUNDARY,
+    capturedAt: FRESH,
     ...overrides,
   };
 }
@@ -41,6 +45,8 @@ function makeDeps(overrides: Partial<GetPriceDeps> = {}): GetPriceDeps {
     insertSnapshotIfNoneSince: vi.fn().mockResolvedValue(snapshot()),
     getLatestFetchAttempt: vi.fn().mockResolvedValue(undefined),
     recordFetchAttempt: vi.fn().mockResolvedValue(undefined),
+    tryAcquireLock: vi.fn().mockResolvedValue(true),
+    releaseLock: vi.fn().mockResolvedValue(undefined),
     providers: [],
     now: () => NOW,
     ...overrides,
@@ -48,7 +54,7 @@ function makeDeps(overrides: Partial<GetPriceDeps> = {}): GetPriceDeps {
 }
 
 describe("getPrice", () => {
-  it("serves today's snapshot without calling a provider", async () => {
+  it("serves a fresh snapshot without calling a provider or taking the lock", async () => {
     const today = snapshot();
     const p = ok();
     const deps = makeDeps({
@@ -58,15 +64,15 @@ describe("getPrice", () => {
 
     expect(await getPrice(deps)).toBe(today);
     expect(p.fetch).not.toHaveBeenCalled();
+    expect(deps.tryAcquireLock).not.toHaveBeenCalled();
   });
 
-  it("does not refetch a price from earlier today, however old it is", async () => {
-    // Captured right after 11:00, now 16:00 — five hours old, still today's.
+  it("does not refetch a price exactly 30 minutes old", async () => {
     const p = ok();
     const deps = makeDeps({
-      getLatestSnapshot: vi
-        .fn()
-        .mockResolvedValue(snapshot({ capturedAt: new Date("2026-12-08T04:00:01Z") })),
+      getLatestSnapshot: vi.fn().mockResolvedValue(
+        snapshot({ capturedAt: new Date(NOW.getTime() - STALE_AFTER_MS) })
+      ),
       providers: [p],
     });
 
@@ -74,7 +80,7 @@ describe("getPrice", () => {
     expect(p.fetch).not.toHaveBeenCalled();
   });
 
-  it("fetches once the daily update is due, inserting against today's boundary", async () => {
+  it("fetches once the price is stale, inserting against the 30-minute window", async () => {
     const inserted = snapshot({ id: "snap-2", pricePerTroyOz: "2100" });
     const p = ok();
     const deps = makeDeps({
@@ -87,7 +93,7 @@ describe("getPrice", () => {
     expect(p.fetch).toHaveBeenCalledOnce();
     expect(deps.insertSnapshotIfNoneSince).toHaveBeenCalledWith(
       { pricePerTroyOz: "2100", source: "goldapi.io" },
-      new Date("2026-12-08T04:00:00Z")
+      new Date(NOW.getTime() - STALE_AFTER_MS)
     );
     expect(deps.recordFetchAttempt).toHaveBeenCalledWith({
       kind: "daily",
@@ -209,7 +215,7 @@ describe("getPrice", () => {
     await expect(getPrice(deps)).rejects.toThrow("All price providers failed");
   });
 
-  it("does not fetch on Sunday when Saturday already caught Friday's close", async () => {
+  it("does not fetch on Sunday when the closing price is already in", async () => {
     const p = ok();
     const deps = makeDeps({
       getLatestSnapshot: vi
@@ -230,12 +236,98 @@ describe("getPrice", () => {
     const deps = makeDeps({
       getLatestSnapshot: vi
         .fn()
-        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined) // initial read
+        .mockResolvedValueOnce(undefined) // re-check after taking the lock
         .mockResolvedValueOnce(wonByAnotherRequest),
       insertSnapshotIfNoneSince: vi.fn().mockResolvedValue(undefined),
       providers: [ok()],
     });
 
     expect(await getPrice(deps)).toBe(wonByAnotherRequest);
+  });
+
+  describe("fetch lock (one provider call at a time)", () => {
+    it("takes the lock before fetching and releases it after", async () => {
+      const deps = makeDeps({
+        getLatestSnapshot: vi.fn().mockResolvedValue(snapshot({ capturedAt: YESTERDAY })),
+        providers: [ok()],
+      });
+
+      await getPrice(deps);
+      expect(deps.tryAcquireLock).toHaveBeenCalledWith(
+        expect.any(String),
+        PRICE_FETCH_LOCK_MS
+      );
+      const holder = vi.mocked(deps.tryAcquireLock).mock.calls[0][0];
+      expect(deps.releaseLock).toHaveBeenCalledWith(holder);
+    });
+
+    it("releases the lock even when every provider fails", async () => {
+      const deps = makeDeps({
+        getLatestSnapshot: vi.fn().mockResolvedValue(snapshot({ capturedAt: YESTERDAY })),
+        providers: [down()],
+      });
+
+      await getPrice(deps);
+      expect(deps.releaseLock).toHaveBeenCalledOnce();
+    });
+
+    it("serves the cached price without fetching while another request holds the lock", async () => {
+      const stale = snapshot({ capturedAt: YESTERDAY });
+      const p = ok();
+      const deps = makeDeps({
+        getLatestSnapshot: vi.fn().mockResolvedValue(stale),
+        tryAcquireLock: vi.fn().mockResolvedValue(false),
+        providers: [p],
+      });
+
+      expect(await getPrice(deps)).toBe(stale);
+      expect(p.fetch).not.toHaveBeenCalled();
+      expect(deps.releaseLock).not.toHaveBeenCalled();
+    });
+
+    it("fetches anyway when the lock is busy but there is no cached price", async () => {
+      const p = ok();
+      const deps = makeDeps({
+        tryAcquireLock: vi.fn().mockResolvedValue(false),
+        providers: [p],
+      });
+
+      await getPrice(deps);
+      expect(p.fetch).toHaveBeenCalledOnce();
+      expect(deps.releaseLock).not.toHaveBeenCalled();
+    });
+
+    // The lock only saves duplicate calls; if its table is missing or the
+    // read fails, the price must still update.
+    it("fetches without the lock when the lock can't be read", async () => {
+      const p = ok();
+      const deps = makeDeps({
+        getLatestSnapshot: vi.fn().mockResolvedValue(snapshot({ capturedAt: YESTERDAY })),
+        tryAcquireLock: vi.fn().mockRejectedValue(new Error('relation "price_fetch_lock" does not exist')),
+        providers: [p],
+      });
+
+      await getPrice(deps);
+      expect(p.fetch).toHaveBeenCalledOnce();
+      expect(deps.releaseLock).not.toHaveBeenCalled();
+    });
+
+    it("skips the fetch when another request stored a fresh price just before the lock came free", async () => {
+      const stale = snapshot({ capturedAt: YESTERDAY });
+      const justStored = snapshot({ id: "snap-just-stored", capturedAt: NOW });
+      const p = ok();
+      const deps = makeDeps({
+        getLatestSnapshot: vi
+          .fn()
+          .mockResolvedValueOnce(stale)
+          .mockResolvedValueOnce(justStored),
+        providers: [p],
+      });
+
+      expect(await getPrice(deps)).toBe(justStored);
+      expect(p.fetch).not.toHaveBeenCalled();
+      expect(deps.releaseLock).toHaveBeenCalledOnce();
+    });
   });
 });

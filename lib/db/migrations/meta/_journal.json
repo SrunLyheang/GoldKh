@@ -29,6 +29,13 @@
       "when": 1796363529408,
       "tag": "0003_price_fetch_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797612735149,
+      "tag": "0004_manual_refresh_limits",
+      "breakpoints": true
     }
   ]
 }

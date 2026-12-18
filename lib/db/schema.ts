@@ -1,6 +1,7 @@
 import {
   boolean,
   date,
+  index,
   integer,
   numeric,
   pgEnum,
@@ -22,8 +23,7 @@ export const priceSnapshots = pgTable("price_snapshots", {
   }).notNull(),
   source: text("source").notNull(),
   // True only for a row inserted by the user-triggered manual refresh
-  // route, never by getPrice()'s own daily-update insert — see
-  // MANUAL_REFRESH_COOLDOWN_MS in lib/constants/staleness.ts.
+  // route, never by getPrice()'s own stale-price update.
   isManual: boolean("is_manual").notNull().default(false),
   capturedAt: timestamp("captured_at", { withTimezone: true })
     .defaultNow()
@@ -36,9 +36,11 @@ export const priceFetchKindEnum = pgEnum("price_fetch_kind", [
 ]);
 
 // One row per request made to a price provider — successful or not. This
-// is the usage log for goldapi.io's 100/month quota: price_snapshots only
-// records successes, so failed calls (which still count against the quota)
-// would otherwise be invisible. Also backs the failure backoff — see
+// is the usage log: `source` shows which provider answered, and the
+// goldapi.io rows are what counts against its 100/month fallback quota.
+// price_snapshots only records successes, so failed calls (which still
+// count against a quota) would otherwise be invisible. Also backs the
+// failure backoff — see
 // PROVIDER_FAILURE_BACKOFF_MS in lib/constants/staleness.ts.
 export const priceFetchAttempts = pgTable("price_fetch_attempts", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -51,6 +53,39 @@ export const priceFetchAttempts = pgTable("price_fetch_attempts", {
   attemptedAt: timestamp("attempted_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
+});
+
+// One row per manual refresh that reached the price providers (POST
+// /api/price/refresh) — a press answered by the cooldown, a daily cap or
+// the 60-second reuse writes nothing. Backs the per-device cooldown and
+// both daily caps; see CONTEXT.md "manual refresh limits". Inserted only by
+// claimManualRefresh's conditional insert, so the database arbitrates the
+// limits (CONTEXT.md invariant 9).
+export const manualPriceRefreshes = pgTable(
+  "manual_price_refreshes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id").notNull(),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("manual_price_refreshes_user_requested_idx").on(
+      table.userId,
+      table.requestedAt
+    ),
+    index("manual_price_refreshes_requested_idx").on(table.requestedAt),
+  ]
+);
+
+// At most one row (id 'price'): which request is fetching a new price right
+// now, and until when. Lets exactly one request across every server call
+// the provider when the price goes stale; the rest serve the cached price.
+// Taken and released with single atomic statements
+// (lib/db/queries/priceFetchLock.ts).
+export const priceFetchLock = pgTable("price_fetch_lock", {
+  id: text("id").primaryKey(),
+  holder: text("holder").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
 
 export const transactionTypeEnum = pgEnum("transaction_type", [

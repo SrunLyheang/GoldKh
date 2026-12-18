@@ -30,21 +30,23 @@ describe("validateEnv", () => {
     expect(() => validateEnv()).toThrow("DATABASE_URL");
   });
 
-  it("throws when GOLDAPI_IO_API_KEY is empty", () => {
+  // goldapi.io is only the fallback provider; gold-api.com needs no key.
+  it("passes when GOLDAPI_IO_API_KEY is missing or empty", () => {
+    delete process.env.GOLDAPI_IO_API_KEY;
+    expect(() => validateEnv()).not.toThrow();
     process.env.GOLDAPI_IO_API_KEY = "";
-    expect(() => validateEnv()).toThrow("GOLDAPI_IO_API_KEY");
+    expect(() => validateEnv()).not.toThrow();
   });
 
-  it("aggregates every missing/invalid var into one error", () => {
+  it("lists the invalid var in one aggregated error", () => {
     delete process.env.DATABASE_URL;
-    delete process.env.GOLDAPI_IO_API_KEY;
     try {
       validateEnv();
       expect.unreachable();
     } catch (err) {
       const message = (err as Error).message;
+      expect(message).toContain("Invalid or missing environment variables");
       expect(message).toContain("DATABASE_URL");
-      expect(message).toContain("GOLDAPI_IO_API_KEY");
     }
   });
 });

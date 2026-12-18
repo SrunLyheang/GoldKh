@@ -30,8 +30,8 @@ export async function listTransactionsForUser(userId: string) {
 }
 
 // Whether this device has logged at least one transaction — the gate on
-// manual price refresh (only people actually tracking gold spend the
-// shared goldapi.io quota).
+// manual price refresh (only people actually tracking gold trigger
+// provider requests).
 export async function userHasTransactions(userId: string): Promise<boolean> {
   const [row] = await db
     .select({ id: transactions.id })

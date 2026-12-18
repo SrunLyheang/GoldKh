@@ -65,40 +65,70 @@ unsorted list (add/subtract commute); `averageCostPerTroyOz` does not.
 
 ## Price freshness
 
-The derived view of a snapshot's age (`lib/price/freshness.ts`):
+The price comes from gold-api.com (free, keyless, up to 6 requests/second),
+with goldapi.io (100 requests/month) as the fallback when it fails — see
+`lib/price/providers/index.ts`. Constants are in `lib/constants/staleness.ts`.
 
-goldapi.io's free tier is 100 requests/month; everything here is sized to it.
-
-- **Daily update** (`lib/price/schedule.ts`) — the price is due once a day,
-  from 11:00 Phnom Penh (04:00 UTC), Monday–Saturday. Not a timer: the first
-  page load after the boundary calls the provider; every other load reads the
-  cache. Saturday's update picks up Friday's close (the market shuts Saturday
-  04:00–05:00 Phnom Penh); Sunday's boundary is skipped. ~26 requests/month.
-- **isStale** — the snapshot predates the last daily boundary. The dashboard
-  shows a stale treatment; `getPrice()` tries the provider list again.
-  A snapshot captured exactly at the boundary is today's.
-- **cooldownActive** — newest snapshot is younger than
-  `MANUAL_REFRESH_COOLDOWN_MS` (1 hour); a manual refresh now would be a
-  redundant provider call.
-- **cooldownEndsAt** — epoch ms when the cooldown lifts; non-null exactly
-  when `cooldownActive`. The dashboard passes it to the refresh button; the
-  route turns it into a `Retry-After` header.
-- **Manual refresh eligibility** — only a device with at least one logged
-  transaction may `POST /api/price/refresh` (403 `NO_TRANSACTIONS` otherwise);
-  the dashboard hides the button for everyone else.
+- **Cache** — `price_snapshots` in Neon is the one cache, shared by every user
+  and every server instance. Every page load reads it; nothing else caches
+  the price (no Next.js fetch cache on top, so there is one answer to "how
+  old is the price").
+- **Freshness window** (`lib/price/schedule.ts`) — while the market is open a
+  price is fresh for `STALE_AFTER_MS` (30 minutes). Not a timer: the first
+  page load after that calls the provider; every other load reads the cache.
+  At most ~48 automatic requests on a trading day, and only with visitors.
+  While the market is shut, a price captured after the weekly close (taken as
+  Friday 22:00 UTC, the later of the summer and winter close) stays fresh all
+  weekend; one from before it is due once, to pick up the closing price.
+- **isStale** — the newest snapshot is outside the freshness window. The
+  dashboard shows the grey stale treatment; `getPrice()` tries the provider
+  list again. Normally a stale price only shows when that fetch failed.
+- **Fetch lock** — `price_fetch_lock` (one row, `PRICE_FETCH_LOCK_MS`, 30 s)
+  lets one request at a time call the provider. A page load that finds the
+  price stale but the lock taken serves the cached price instead of making a
+  duplicate call, and the holder re-reads the cache after taking the lock in
+  case the previous holder just stored a fresh price. If the lock can't be
+  read at all, the fetch goes ahead: the lock only saves duplicate calls and
+  must never stop the price updating.
 - **Failure backoff** — every provider request, success or failure, is a row
-  in `price_fetch_attempts` (the quota usage log). If the newest one failed
-  less than `PROVIDER_FAILURE_BACKOFF_MS` (1 hour) ago, neither the daily
-  update nor a manual refresh calls the provider; the cache is served.
+  in `price_fetch_attempts` (the usage log; its `daily` kind means automatic).
+  If the newest one failed less than `PROVIDER_FAILURE_BACKOFF_MS` (10
+  minutes) ago, neither an automatic update nor a manual refresh calls the
+  provider; the cache is served.
+
+## Manual refresh limits
+
+`POST /api/price/refresh` fetches a current price on demand. Rules, in the
+order the route checks them (`lib/price/manualRefresh.ts` has them as pure
+code):
+
+- **Eligibility** — only a device with at least one logged transaction
+  (403 `NO_TRANSACTIONS` otherwise; the dashboard hides the button), and only
+  while the market is open (409 `MARKET_CLOSED`).
+- **Reuse** — a snapshot under `MANUAL_REFRESH_REUSE_MS` (60 s) old, whoever
+  fetched it, is returned as is: no provider call, not counted.
+- **Per-device cooldown** — one refresh per `MANUAL_REFRESH_COOLDOWN_MS`
+  (5 minutes), per device, not global (429 `COOLDOWN`).
+- **Daily caps** — `MANUAL_REFRESH_USER_DAILY_LIMIT` (25) per device and
+  `MANUAL_REFRESH_GLOBAL_DAILY_LIMIT` (100) for everyone together, per Phnom
+  Penh calendar day; both reset at midnight Phnom Penh (429 `DAILY_LIMIT` /
+  `GLOBAL_DAILY_LIMIT`, `Retry-After` until midnight). Automatic updates never
+  count.
+- **What counts** — a refresh that reaches the providers, even if they fail.
+  It is recorded in `manual_price_refreshes` by one conditional insert
+  (`claimManualRefresh`) taken while holding the fetch lock, so the database
+  arbitrates the limits (invariant 9).
+- The failure backoff and the fetch lock apply here too (429 `COOLDOWN`,
+  short `Retry-After` while another request is fetching).
 
 ## Market hours
 
 Spot gold (XAU/USD) trades Sunday 22:00 UTC through Friday 21:00 UTC.
 `isMarketOpen()` uses fixed UTC boundaries and deliberately does not track
 US daylight-saving — worst case it reads one hour conservative in northern
-winter. The daily schedule already avoids weekend requests (beyond Saturday's
-one close catch-up); `isMarketOpen()` gates the manual refresh and switches the
-UI to a "market closed" treatment.
+winter. The freshness window already avoids weekend requests (beyond one
+fetch after the close); `isMarketOpen()` gates the manual refresh and switches
+the UI to a "market closed" treatment.
 
 ## Manual refresh outcome
 

@@ -17,13 +17,18 @@ function minutesFromMs(ms: number): number {
 
 // Manual price refresh. requestPriceRefresh() owns the wire contract and
 // classifies the result; this component maps each outcome to a toast + local
-// state. The route's shared one-hour cooldown deadline greys the button out
-// locally, but it stays clickable so a click surfaces the "please wait" toast.
+// state. This device's lock (its 5-minute cooldown, or a daily cap until
+// midnight) greys the button out locally, but it stays clickable so a click
+// surfaces why: the lock's message, or "please wait N minutes".
 export function RefreshButton({
   cooldownEndsAt: initialCooldownEndsAt,
+  lockMessage: initialLockMessage = null,
   marketClosed = false,
 }: {
   cooldownEndsAt: number | null;
+  // What to say while locked, when it's a daily cap rather than the
+  // cooldown. Null falls back to "please wait N minutes".
+  lockMessage?: string | null;
   // Weekends: the route would reject the fetch anyway, so grey out and
   // explain on click.
   marketClosed?: boolean;
@@ -32,6 +37,7 @@ export function RefreshButton({
   const [isPending, startTransition] = useTransition();
   const [cooldownEndsAt, setCooldownEndsAt] = useState(initialCooldownEndsAt);
   const [inCooldown, setInCooldown] = useState(initialCooldownEndsAt !== null);
+  const [lockMessage, setLockMessage] = useState(initialLockMessage);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Spin through both phases: the provider fetch (isRefreshing, set
@@ -58,7 +64,8 @@ export function RefreshButton({
 
     if (inCooldown && cooldownEndsAt) {
       notify.error(
-        t.refresh.pleaseWait(minutesFromMs(cooldownEndsAt - Date.now()))
+        lockMessage ??
+          t.refresh.pleaseWait(minutesFromMs(cooldownEndsAt - Date.now()))
       );
       return;
     }
@@ -79,6 +86,9 @@ export function RefreshButton({
           if (outcome.cooldownEndsAt !== null) {
             setCooldownEndsAt(outcome.cooldownEndsAt);
             setInCooldown(true);
+            // Repeat the server's reason (daily cap, in progress…) on the
+            // next click, not a bare minute count.
+            setLockMessage(outcome.message);
           }
           notify.error(outcome.message ?? t.refresh.couldntRefresh);
           return;
@@ -88,6 +98,7 @@ export function RefreshButton({
         case "refreshed":
           setCooldownEndsAt(outcome.cooldownEndsAt);
           setInCooldown(outcome.cooldownEndsAt !== null);
+          setLockMessage(null);
           // isPending keeps the button spinning through the RSC re-render.
           startTransition(() => {
             router.refresh();
@@ -115,7 +126,7 @@ export function RefreshButton({
           marketClosed
             ? t.refresh.marketClosed
             : inCooldown
-              ? t.refresh.refreshedRecently
+              ? (lockMessage ?? t.refresh.refreshedRecently)
               : undefined
         }
         onClick={handleClick}
