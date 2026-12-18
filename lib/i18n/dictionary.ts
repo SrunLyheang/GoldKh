@@ -26,6 +26,12 @@ const en = {
     refreshedRecently: "Refreshed recently",
     refreshed: "Refreshed",
     pleaseWait: (minutes: number) => `Please wait ${minutes} minutes`,
+    youRefreshedRecently: "You refreshed a few minutes ago — try again shortly",
+    userDailyLimit: (limit: number) =>
+      `You've used all ${limit} refreshes for today — they reset at midnight`,
+    globalDailyLimit:
+      "Today's refreshes are used up — the price still updates by itself every 30 minutes",
+    inProgress: "A refresh is already in progress — try again in a moment",
     couldntReach: "Couldn't reach the server — try again shortly",
     couldntRefresh: "Couldn't refresh the price — try again shortly",
     marketClosed: "Market's closed — prices resume Monday",

@@ -35,6 +35,7 @@ export function DashboardContent({
   isStale,
   chartPoints,
   refreshCooldownEndsAt,
+  refreshLockMessage = null,
   marketOpen = true,
 }: {
   transactions: TransactionRow[];
@@ -45,6 +46,8 @@ export function DashboardContent({
   isStale: boolean;
   chartPoints: ChartPoint[];
   refreshCooldownEndsAt: number | null;
+  // Set when the lock is a daily cap rather than the 5-minute cooldown.
+  refreshLockMessage?: string | null;
   marketOpen?: boolean;
 }) {
   const router = useRouter();
@@ -158,6 +161,7 @@ export function DashboardContent({
           capturedAt={capturedAt}
           isStale={isStale}
           refreshCooldownEndsAt={refreshCooldownEndsAt}
+          refreshLockMessage={refreshLockMessage}
           // Server-confirmed rows, not optimistic ones: the refresh route
           // checks the database, so the button appears once the add lands.
           canRefresh={transactions.length > 0}

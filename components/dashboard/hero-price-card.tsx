@@ -21,6 +21,7 @@ interface HeroPriceCardProps {
   capturedAt: Date;
   isStale: boolean;
   refreshCooldownEndsAt: number | null;
+  refreshLockMessage?: string | null;
   // Only devices that have logged a transaction may trigger a manual
   // refresh (the route enforces it too).
   canRefresh?: boolean;
@@ -36,6 +37,7 @@ export function HeroPriceCard({
   capturedAt,
   isStale,
   refreshCooldownEndsAt,
+  refreshLockMessage = null,
   canRefresh = true,
   marketOpen = true,
   displayUnit = "damlung",
@@ -125,6 +127,7 @@ export function HeroPriceCard({
           {canRefresh && (
             <RefreshButton
               cooldownEndsAt={refreshCooldownEndsAt}
+              lockMessage={refreshLockMessage}
               marketClosed={marketClosed}
             />
           )}

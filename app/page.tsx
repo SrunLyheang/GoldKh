@@ -5,7 +5,7 @@ import { loadLandingQuote } from "@/lib/landing/loadQuote";
 // "/" — the landing page: today's real spot price, set out like a gold
 // shop's price board over its velvet tray. Rendered per request so the
 // price is the same cached price the dashboard shows (getPrice() calls a
-// provider at most once a day — see lib/price/schedule.ts).
+// provider only when the cached price is stale — see lib/price/schedule.ts).
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {

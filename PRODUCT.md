@@ -50,14 +50,16 @@ keeping their own tally.
   local buy/sell prices won't match exactly.
 - Transactions are entered after the fact, in chi or damlung, priced in USD or
   KHR, with a date and optional notes.
-- The spot price is cached and shared across all users, and updates at most
-  once a day automatically: the first page load after 11:00 Phnom Penh time
-  (Monday–Saturday; Saturday's picks up Friday's close) fetches from
-  gold-api.com (free, keyless), falling back to goldapi.io (100 requests/month)
-  only if gold-api.com fails. A price from before the last 11:00 is stale. Devices that have logged a transaction can also refresh manually, at
-  most once an hour across all users. After a failed provider request nothing
-  is retried for an hour. Snapshots are append-only — no scheduled job — and
-  every provider request is logged in `price_fetch_attempts`.
+- The spot price is cached and shared across all users. While the market is
+  open it is fresh for 30 minutes: the first page load after that fetches a
+  new one from gold-api.com (free, keyless), falling back to goldapi.io (100
+  requests/month) only if gold-api.com fails. Only one request fetches at a
+  time; the rest serve the cached price. Over the weekend the closing price
+  holds. Devices that have logged a transaction can also refresh manually:
+  once every 5 minutes per device, 25 a day per device, 100 a day across
+  everyone (automatic updates don't count). After a failed provider request
+  nothing is retried for 10 minutes. Snapshots are append-only — no scheduled
+  job — and every provider request is logged in `price_fetch_attempts`.
 - App surfaces: dashboard (price, position stats, realized gains,
   transaction history, price chart), full-screen price chart, insights
   (plain-language readouts, portfolio value over time, per-buy quality, what-if
